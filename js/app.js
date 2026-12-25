@@ -32,9 +32,14 @@ function h(tag, props = {}, ...children) {
   el.append(...children.filter((c) => c !== null && c !== false && c !== ""));
   return el;
 }
-// 数字だけ大きく表示する
-const bigNumbers = (text) => text.split(/(\d+(?:\.\d+)?)/).map((part, i) => (i % 2 ? h("span", { class: "big", text: part }) : part));
-const figure = (text) => h("p", { class: "figure" }, ...bigNumbers(text));
+// 大きい数字と単位語は1組にして、組の途中で折り返さない
+const group = (number, unit) => h("span", { class: "group" }, h("span", { class: "big", text: String(number) }), unit);
+const figure = (...parts) => h("p", { class: "figure" }, ...parts);
+// 予定の残り時間の文言(利用者の入力は含まない)を組に分ける
+const countdown = (label) => {
+  const [head, ...rest] = label.split(/(\d+[^\d]*)/).filter(Boolean);
+  return figure(head, ...rest.map((part) => group(...part.match(/^(\d+)(.*)$/).slice(1))));
+};
 const empty = (text) => h("p", { class: "empty", text });
 const uncoveredNote = () => h("p", { class: "warn", text: "祝日未対応の期間を含む（2026〜2028年以外は土日のみ除外）" });
 const button = (text, action, id, cls = "") => h("button", { type: "button", "data-action": action, "data-id": id, class: cls, text });
@@ -61,11 +66,14 @@ function message(text, error = false) {
   $("msg-text").textContent = text;
   $("msg").className = error ? "error" : "";
   $("msg").hidden = false;
+  // 通知の下に隠れたボタンまでスクロールできるよう、下に余白を足す
+  document.body.style.setProperty("--msg-space", `${$("msg").offsetHeight + 8}px`);
   if (!error) msgTimer = setTimeout(clearMessage, 2500);
 }
 function clearMessage() {
   clearTimeout(msgTimer);
   $("msg").hidden = true;
+  document.body.style.removeProperty("--msg-space");
 }
 
 // ---- 表示 ----
@@ -75,14 +83,14 @@ function renderToday(data, n) {
   update($("next"), [next, today], () => [
     h("h2", { text: "次の予定" }),
     ...(next ? [
-      figure(next.label),
+      countdown(next.label),
       h("p", { class: "title", text: next.event.title }),
       h("p", { class: "sub", text: `${fmtDate(next.event.date, today)} ${next.event.time || "終日"}` }),
     ] : [empty("これからの予定はありません")]),
   ]);
 
   $("allday").hidden = allDayToday.length === 0;
-  $("allday").textContent = allDayToday.length ? `今日の終日予定: ${allDayToday.map((e) => e.title).join("、")}` : "";
+  update($("allday"), allDayToday, () => allDayToday.map((e) => h("p", { text: `終日: ${e.title}` })));
 
   const norma = L.sortDeadlines(data.deadlines)
     .map((d) => [d, L.plan(d, today)])
@@ -90,7 +98,7 @@ function renderToday(data, n) {
   update($("norma"), [norma, today], () => (norma.length ? norma.map(([d, p]) =>
     h("article", { class: `card toned ${p.status}` },
       h("div", { class: "head" }, h("h3", { text: d.title }), statusBadge(p.status)),
-      figure(p.remaining > 0 ? `あと ${p.remaining}${unitText(d)}` : "達成"),
+      p.remaining > 0 ? figure("あと ", group(p.remaining, unitText(d))) : figure("達成"),
       p.uncovered && uncoveredNote())) : [empty("今日のノルマはありません")]));
 
   const todos = L.visibleTodos(data.todos, today);
@@ -100,8 +108,8 @@ function renderToday(data, n) {
       h("span", { class: "text", text: t.title }),
       t.date < today && h("span", { class: "sub", text: `繰越 ${fmtDate(t.date, today)}` }))) : [empty("今日やることはありません")]));
 
-  const events = [...data.events].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
-  const all = [...data.todos].sort((a, b) => a.date.localeCompare(b.date));
+  const events = L.listEvents(data.events, today);
+  const all = L.listTodos(data.todos);
   const row = (title, sub, kind, id) => h("div", { class: "item" },
     h("h3", { text: title }),
     h("p", { class: "sub", text: sub }),
@@ -125,7 +133,7 @@ function renderRadar(data, today) {
     const calendar = p.calendarDays === 0 ? "今日が期限" : p.calendarDays > 0 ? `暦日あと${p.calendarDays}日` : "期限を過ぎています";
     return h("article", { class: `card toned ${p.level}` },
       h("div", { class: "head" }, h("h3", { text: d.title }), h("span", { class: "badge", text: overdue ? "超過" : LEVEL[p.level] })),
-      figure(p.status === "done" ? "完了" : overdue ? `${-p.calendarDays}日超過` : `残り ${p.remainingBD}営業日`),
+      p.status === "done" ? figure("完了") : overdue ? figure(group(-p.calendarDays, "日超過")) : figure("残り ", group(p.remainingBD, "営業日")),
       h("p", { class: "sub", text: `期限 ${fmtDate(d.due, today)}${p.status === "done" ? "" : `・${calendar}`}・${d.done} / ${d.total}${unitText(d)}` }),
       p.uncovered && uncoveredNote(),
       h("div", { class: "actions" }, button("編集", "edit-deadlines", d.id), button("削除", "delete-deadlines", d.id, "danger")));
@@ -151,7 +159,7 @@ function createCard(id) {
     if (Number.isNaN(value)) { err.textContent = "0以上の数値（小数1桁まで）を入力してください"; return; }
     setProgress(id, () => value, err, input);
   });
-  return { el, info, input, err };
+  return { el, info, input, err, shownDone: undefined };
 }
 
 function setProgress(id, compute, err, input) {
@@ -172,7 +180,7 @@ function setProgress(id, compute, err, input) {
 
 function renderPlan(data, today) {
   const box = $("plan");
-  const list = L.sortDeadlines(data.deadlines);
+  const list = L.sortDeadlines(data.deadlines, () => false); // 期限順のみ(完了しても動かさない)
   for (const [id, card] of cards) {
     if (!list.some((d) => d.id === id)) { card.el.remove(); cards.delete(id); }
   }
@@ -188,14 +196,14 @@ function renderPlan(data, today) {
     if (box.children[i] !== card.el) box.insertBefore(card.el, box.children[i] || null);
     const p = L.plan(d, today);
     card.el.className = `card toned ${p.status}`;
-    const headline = p.status === "done" ? "完了しました"
-      : p.remaining > 0 ? `今日あと ${p.remaining}${unitText(d)}`
-      : p.target > p.base ? "今日の分は達成"
-      : today < d.start ? `${fmtDate(d.start, today)}から開始`
-      : "今日のノルマはありません";
+    const headline = () => (p.status === "done" ? figure("完了しました")
+      : p.remaining > 0 ? figure("今日あと ", group(p.remaining, unitText(d)))
+      : p.target > p.base ? figure("今日の分は達成")
+      : today < d.start ? figure(`${fmtDate(d.start, today)}から開始`)
+      : figure("今日のノルマはありません"));
     update(card.info, [d, p, today], () => [
       h("div", { class: "head" }, h("h3", { text: d.title }), statusBadge(p.status)),
-      figure(headline),
+      headline(),
       h("p", { text: `今日の目標累計 ${p.target} / 全体 ${d.total}${unitText(d)}` }),
       h("p", { class: "sub", text: `現在 ${d.done}${unitText(d)}・期限 ${fmtDate(d.due, today)}` }),
       (() => {
@@ -205,6 +213,12 @@ function renderPlan(data, today) {
       })(),
       p.uncovered && uncoveredNote(),
     ]);
+    // 保存値が変わったら下書きを捨てる。空にしたまま離れた欄も現在値に戻す
+    const changed = card.shownDone !== undefined && card.shownDone !== d.done;
+    const abandoned = card.input.value.trim() === "" && card.input !== document.activeElement;
+    if (changed || abandoned) delete card.input.dataset.dirty;
+    if (changed) card.err.textContent = "";
+    card.shownDone = d.done;
     if (!card.input.dataset.dirty && card.input.value !== String(d.done)) card.input.value = String(d.done);
   });
   if (focused && focused !== document.activeElement && box.contains(focused)) focused.focus({ preventScroll: true });
@@ -226,6 +240,10 @@ function render() {
   renderToday(r.data, n);
   renderRadar(r.data, n.date);
   renderPlan(r.data, n.date);
+}
+function paint() {
+  render();
+  $("boot").hidden = true; // 初回描画まで成功したら起動案内を消す
 }
 
 // ---- 追加・編集フォーム ----
@@ -269,6 +287,7 @@ const FORMS = {
   },
 };
 const editing = {}; // kind -> 編集を開始した時点の項目
+const dateFields = (form) => [...form.querySelectorAll('input[type="date"]')];
 
 function fill(form, values) {
   for (const [name, value] of Object.entries(values)) {
@@ -282,9 +301,9 @@ function fill(form, values) {
 function setMode(kind, item) {
   const { form, box, name } = FORMS[kind];
   if (item) editing[kind] = item; else delete editing[kind];
-  delete form.dataset.dirty;
-  delete form.dataset.startTouched;
-  if (item) form.dataset.startTouched = "1";
+  for (const field of dateFields(form)) {
+    if (item) field.dataset.touched = "1"; else delete field.dataset.touched;
+  }
   fill(form, item ? FORMS[kind].values(item) : FORMS[kind].defaults(now().date));
   formError(form, "");
   form.querySelector("[type=submit]").textContent = item ? "保存" : "追加";
@@ -293,6 +312,7 @@ function setMode(kind, item) {
 }
 
 function submitForm(kind) {
+  refreshForms(); // タイマーより先に押されても、触っていない日付は今日にする
   const { form, box, validate, read } = FORMS[kind];
   const today = now().date;
   const original = editing[kind];
@@ -316,27 +336,34 @@ function submitForm(kind) {
 for (const [kind, { form, box }] of Object.entries(FORMS)) {
   form.addEventListener("submit", (event) => { event.preventDefault(); submitForm(kind); });
   form.addEventListener("input", (event) => {
-    form.dataset.dirty = "1";
     const f = form.elements;
+    if (event.target.type === "date") event.target.dataset.touched = "1";
     if (event.target.name === "allday") f.time.disabled = f.allday.checked;
-    if (event.target.name === "start") form.dataset.startTouched = "1";
-    if (event.target.name === "due" && !form.dataset.startTouched && f.due.value) {
+    if (event.target.name === "due" && !f.start.dataset.touched && f.due.value) {
       const today = now().date;
       f.start.value = f.due.value < today ? f.due.value : today;
     }
   });
   form.querySelector("[data-action=cancel]").addEventListener("click", () => { setMode(kind, null); box.open = false; });
+  box.addEventListener("toggle", () => formError(form, "")); // 閉じたらエラー文は残さない
   setMode(kind, null);
 }
 
-// 手を付けていない追加フォームの日付は、日付が変わったら今日に合わせる
+// 日付が変わったら、追加フォームの触っていない日付欄だけ今日基準にする
 let formDay = now().date;
 function refreshForms() {
   const today = now().date;
   if (today === formDay) return;
   formDay = today;
-  for (const [kind, { form }] of Object.entries(FORMS)) {
-    if (!form.dataset.dirty && !editing[kind]) setMode(kind, null);
+  for (const [kind, { form, defaults }] of Object.entries(FORMS)) {
+    if (editing[kind]) continue;
+    const values = defaults(today);
+    const f = form.elements;
+    // 開始日の初期値は min(今日, 期限)
+    if (f.start && f.due.dataset.touched && f.due.value && f.due.value < today) values.start = f.due.value;
+    for (const field of dateFields(form)) {
+      if (!field.dataset.touched) field.value = values[field.name];
+    }
   }
 }
 
@@ -415,7 +442,7 @@ $("msg-close").addEventListener("click", clearMessage);
 // ---- 画面切替・定期更新 ----
 function route() {
   let tab = location.hash.slice(1);
-  if (!Object.hasOwn(TABS, tab)) {
+  if (!Object.prototype.hasOwnProperty.call(TABS, tab)) {
     if (location.hash) history.replaceState(null, "", "#today");
     tab = "today";
   }
@@ -429,7 +456,7 @@ function route() {
 
 function refresh() {
   refreshForms();
-  render();
+  paint();
 }
 
 window.addEventListener("hashchange", () => { route(); refresh(); });
@@ -440,6 +467,6 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 setInterval(refresh, 10000);
 
 route();
-render();
+paint();
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

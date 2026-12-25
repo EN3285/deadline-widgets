@@ -12,17 +12,21 @@ const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css
 
 function serve() {
   const sockets = new Set();
+  const state = { overrides: {}, fail: new Set(), hang: false };
   const server = http.createServer((req, res) => {
+    if (state.hang) return;
     const url = new URL(req.url, "http://x");
     let file = url.pathname.startsWith(PREFIX) ? url.pathname.slice(PREFIX.length) : null;
     if (file === "") file = "index.html";
+    if (state.fail.has(file)) { res.writeHead(503); res.end(); return; }
     const full = file === null ? null : path.join(ROOT, file);
     if (!full || !full.startsWith(ROOT) || !fs.existsSync(full)) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "Content-Type": `${MIME[path.extname(full)] || "application/octet-stream"}; charset=utf-8`, "Cache-Control": "max-age=600" });
-    res.end(fs.readFileSync(full));
+    res.end(state.overrides[file] ?? fs.readFileSync(full));
   });
   server.on("connection", (s) => { sockets.add(s); s.on("close", () => sockets.delete(s)); });
   return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok({
+    state,
     origin: `http://127.0.0.1:${server.address().port}`,
     close: () => new Promise((done) => { for (const s of sockets) s.destroy(); server.close(done); }),
   })));
@@ -341,6 +345,10 @@ it("26: 書き出し→全削除→復元で一致、不正・キャンセルは
   await page.click(restore);
   assert.match(await text(page, "#msg"), /復元できません/);
   await page.fill("#import-text", backup);
+  // エラー通知が出たままでも、スクロールすれば復元ボタンを押せる
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const [button, msg] = [await page.locator(restore).boundingBox(), await page.locator("#msg").boundingBox()];
+  assert.ok(button.y + button.height <= msg.y, "通知が復元ボタンに重なる");
   await page.click(restore);
   assert.equal(await stored(page), null);
   accept = true;
@@ -511,37 +519,256 @@ it("34/38/39: 配布ファイルの確認", async () => {
   assert.doesNotMatch(read("index.html"), /(href|src)="\//);
 });
 
-it("36/37: サブパス配信でオフライン再読込でも3画面が使える。他接頭辞のキャッシュは残る", async () => {
+// waitForFunction は非同期の条件を待たない(Promiseが真と扱われる)ので、evaluateを繰り返す
+const until = async (page, fn, arg) => {
+  for (const end = Date.now() + 10000; !(await page.evaluate(fn, arg));) {
+    assert.ok(Date.now() < end, `条件が成立しない: ${fn}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};
+const boxTop = (page, sel) => page.locator(sel).first().evaluate((e) => Math.round(e.getBoundingClientRect().top + window.scrollY));
+const tapAt = async (page, locator) => {
+  await locator.scrollIntoViewIfNeeded();
+  const b = await locator.boundingBox();
+  return () => page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+};
+
+it("4: 打ち間違いを直すと今日の残りが戻る", async () => {
+  const { page, context } = await open({ hash: "#plan", time: "2026-01-07T09:00:00", seed: data({ deadlines: [dl("a", "案件", "2026-01-09", { done: 40 })] }) });
+  const save = async (v) => { await page.fill("#plan input", v); await page.click("#plan [type=submit]"); };
+  await save("4");
+  await save("40");
+  assert.match((await text(page, "#plan")).replace(/\n/g, ""), /今日あと 20 件/);
+  await page.click('#plan [data-action="minus"]');
+  await page.click('#plan [data-action="plus"]');
+  assert.match(await text(page, "#plan"), /今日の目標累計 60/);
+  await context.close();
+});
+
+it("15: 同じ位置を2回タップしても別のToDoは変わらない", async () => {
+  const { page, context } = await open({ seed: data({ todos: [td("a", "一つ目", "2026-01-05"), td("b", "二つ目", "2026-01-05")] }) });
+  const tapSame = await tapAt(page, page.locator("#todos button").first());
+  await tapSame();
+  await tapSame();
+  assert.deepEqual((await json(page)).todos.map((t) => t.done), [false, false]);
+  await tapSame();
+  assert.deepEqual((await json(page)).todos.map((t) => t.done), [true, false]);
+  assert.deepEqual(await page.locator("#todos .text").allInnerTexts(), ["一つ目", "二つ目"]);
+  await context.close();
+});
+
+it("18: ③は完了してもカード順が変わらず、ボタンも動かない", async () => {
+  const { page, context } = await open({ hash: "#plan", seed: data({ deadlines: [dl("a", "先", "2026-01-09", { done: 99 }), dl("b", "後", "2026-01-16")] }) });
+  const plus = page.locator('#plan article:first-child [data-action="plus"]');
+  const before = await boxTop(page, '#plan article:first-child [data-action="plus"]');
+  const tapSame = await tapAt(page, plus);
+  await tapSame();
+  await tapSame();
+  assert.deepEqual(await page.locator("#plan h3").allInnerTexts(), ["先", "後"]);
+  assert.deepEqual((await json(page)).deadlines.map((d) => d.done), [100, 0]);
+  assert.equal(await boxTop(page, '#plan article:first-child [data-action="plus"]'), before);
+  await context.close();
+});
+
+it("44: 保存値が変わったら下書きを捨て、空欄は現在値に戻る", async () => {
+  const { page, context } = await open({ hash: "#plan", seed: data({ deadlines: [dl("a", "案件", "2026-01-09", { done: 10 })] }) });
+  await page.fill("#plan input", "1.25");
+  await page.click("#plan [type=submit]");
+  await page.fill("#plan input", "45");
+  await tab(page, "radar");
+  await page.click('#radar [data-action="edit-deadlines"]');
+  await page.fill("#deadline-form [name=done]", "80");
+  await page.click("#deadline-form [type=submit]");
+  await tab(page, "plan");
+  assert.equal(await page.inputValue("#plan input"), "80");
+  assert.equal(await page.locator("#plan .err").innerText(), "");
+  await page.fill("#plan input", "");
+  await page.clock.runFor(31000);
+  assert.equal(await page.inputValue("#plan input"), "", "フォーカス中は戻さない");
+  await page.locator("#plan input").blur();
+  assert.equal(await page.inputValue("#plan input"), "", "blurでは戻さない");
+  await page.clock.runFor(31000);
+  assert.equal(await page.inputValue("#plan input"), "80");
+  await context.close();
+});
+
+it("45: 閉じて開くとエラーが消え、追加欄はノルマより上", async () => {
+  const { page, context } = await open();
+  for (const [box, form] of [["#event-box", "#event-form"], ["#todo-box", "#todo-form"], ["#deadline-box", "#deadline-form"]]) {
+    if (box === "#deadline-box") await tab(page, "radar");
+    await page.click(`${box} summary`);
+    await page.click(`${form} [type=submit]`);
+    assert.notEqual(await page.locator(`${form} .err`).innerText(), "");
+    await page.click(`${box} summary`);
+    await page.click(`${box} summary`);
+    await page.locator(`${form} .err`).waitFor({ state: "hidden" });
+    await page.click(`${box} summary`);
+  }
+  await tab(page, "today");
+  for (const box of ["#event-box", "#todo-box"]) assert.ok((await boxTop(page, box)) < (await boxTop(page, "#norma")), box);
+  await context.close();
+});
+
+it("46: 幅320で数値と単位が分断されず、通知は見出しに重ならず、終日は1件1行", async () => {
+  const { page, context } = await open({ width: 320, seed: data({
+    events: [ev("a", "夜間作業", "2026-01-05", "23:59"), ev("b", "棚卸し", "2026-01-05", ""), ev("c", "研修", "2026-01-05", "")],
+    deadlines: [dl("d", "大量", "2026-01-09", { total: 1000000, unit: "ページページペー" }), dl("e", "開始前", "2028-02-01", { start: "2028-01-01" })] }) });
+  const check = () => page.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    // 1つの「数値+単位」が、単独で幅に収まるのに2行になっていないか
+    split: [...document.querySelectorAll(".figure .big")].filter((b) => b.getClientRects().length).filter((b) => {
+      const group = b.closest(".group");
+      return !group || group.getBoundingClientRect().height > b.getBoundingClientRect().height * 1.5;
+    }).map((b) => b.parentElement.textContent),
+  }));
+  assert.match((await text(page, "#next")).replace(/\n/g, ""), /あと14時間59分/);
+  assert.equal(await page.locator("#next .group").count(), 2);
+  const r = await check();
+  assert.equal(r.overflow, 0);
+  assert.deepEqual(r.split.filter((t) => !t.includes("ページペー")), []);
+  const lines = await page.locator("#allday p").evaluateAll((ps) => ps.map((p) => [p.textContent, getComputedStyle(p).fontWeight]));
+  assert.deepEqual(lines, [["終日: 棚卸し", "400"], ["終日: 研修", "400"]]);
+  await tab(page, "plan");
+  assert.equal((await check()).overflow, 0);
+  assert.equal(await page.locator("#plan article:last-child .figure .big").count(), 0, "開始日は拡大しない");
+  await tab(page, "today");
+  await page.click("#todo-box summary");
+  await page.fill("#todo-form [name=title]", "通知確認");
+  await page.click("#todo-form [type=submit]");
+  const [msg, h1, nav] = await Promise.all(["#msg", "h1", "#tabs"].map((x) => page.locator(x).boundingBox()));
+  assert.ok(msg.y > h1.y + h1.height, "見出しに重なる");
+  assert.ok(msg.y + msg.height <= nav.y, "下部タブに重なる");
+  await context.close();
+});
+
+it("47: 一覧の並び順", async () => {
+  const { page, context } = await open({ seed: data({
+    events: [ev("a", "過去古", "2026-01-01", ""), ev("b", "先の予定", "2026-01-09", ""), ev("c", "過去新", "2026-01-04", ""), ev("d", "今日の予定", "2026-01-05", "")],
+    todos: [td("e", "済古", "2026-01-01", true, "2026-01-01"), td("f", "未完了", "2026-01-09"), td("g", "済新", "2026-01-04", true, "2026-01-04")] }) });
+  await page.click("#all-box summary");
+  assert.deepEqual(await page.locator("#all h3").allInnerTexts(), ["今日の予定", "先の予定", "過去新", "過去古", "未完了", "済新", "済古"]);
+  await context.close();
+});
+
+it("49: 日付が変わると触っていない日付欄だけ今日になる", async () => {
+  const { page, context } = await open({ time: "2026-01-05T23:59:50" });
+  await page.click("#todo-box summary");
+  await page.fill("#todo-form [name=title]", "書きかけ");
+  await page.click("#event-box summary");
+  await page.fill("#event-form [name=title]", "予定の書きかけ");
+  await page.fill("#event-form [name=date]", "2026-01-20");
+  await page.clock.runFor(30000);
+  assert.equal(await page.inputValue("#todo-form [name=date]"), "2026-01-06");
+  assert.equal(await page.inputValue("#event-form [name=date]"), "2026-01-20");
+  assert.equal(await page.inputValue("#todo-form [name=title]"), "書きかけ");
+  // タイマーより先に追加ボタンが押されても今日になる
+  await page.clock.setSystemTime(local("2026-01-07T08:00:00"));
+  await page.click("#todo-form [type=submit]");
+  assert.equal((await json(page)).todos[0].date, "2026-01-07");
+  await tab(page, "radar");
+  await page.click("#deadline-box summary");
+  await page.fill("#deadline-form [name=due]", "2026-01-30");
+  await page.fill("#deadline-form [name=title]", "締切の書きかけ");
+  await page.clock.setSystemTime(local("2026-01-08T08:00:00"));
+  await hideAndShow(page);
+  assert.equal(await page.inputValue("#deadline-form [name=due]"), "2026-01-30");
+  assert.equal(await page.inputValue("#deadline-form [name=start]"), "2026-01-08");
+  await context.close();
+});
+
+it("50: app.jsが読めない時だけ起動案内が出る", async () => {
+  const ok = await open();
+  await new Promise((r) => setTimeout(r, 3500));
+  assert.equal(await ok.page.isVisible("#boot"), false);
+  await ok.context.close();
+  const broken = await open({ raw: "{broken" });
+  assert.equal(await broken.page.isVisible("#boot"), false);
+  await broken.context.close();
+  server.state.fail.add("js/app.js");
+  try {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const page = await context.newPage();
+    await page.goto(server.origin + PREFIX);
+    assert.equal(await page.isVisible("#boot"), false, "3秒までは出さない");
+    await page.locator("#boot").waitFor({ timeout: 6000 });
+    assert.match(await text(page, "#boot"), /データは消えません/);
+    await context.close();
+  } finally {
+    server.state.fail.clear();
+  }
+});
+
+it("36/37: サブパス配信。オフライン・無応答でも即表示、更新失敗は旧版のまま、成功は開き直しで新版", async () => {
   const own = await serve();
   const main = server;
   server = own;
   try {
     const { page, context } = await open({ sw: true });
-    await page.evaluate(async () => { await caches.open("other-app-v1"); await caches.open("deadline-widgets-old"); });
-    await page.evaluate(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); });
-    await page.reload();
-    await page.evaluate(() => navigator.serviceWorker.ready);
-    await page.waitForFunction(async () => {
-      const keys = await caches.keys();
-      return !keys.includes("deadline-widgets-old") && keys.includes("other-app-v1") && !!navigator.serviceWorker.controller;
-    });
-    await own.close(); // サーバ停止 + オフライン
+    await page.evaluate(async () => { await caches.open("other-app-v1"); });
+    await until(page, async () => (await navigator.serviceWorker.getRegistration())?.active?.state === "activated" && !!navigator.serviceWorker.controller);
+    const version = () => page.evaluate(async () => (await caches.keys()).filter((k) => k.startsWith("deadline-widgets-")));
+    const [first] = await version();
+    const usable = async (p) => {
+      for (const name of ["radar", "plan", "today"]) await tab(p, name);
+    };
+    const quickReload = async () => {
+      const started = Date.now();
+      await page.reload();
+      await usable(page);
+      await page.locator("#next h2").waitFor();
+      assert.ok(Date.now() - started < 2500, `${Date.now() - started}ms`);
+    };
+    own.state.hang = true; // 回線無応答
+    await quickReload();
+    own.state.hang = false;
     await context.setOffline(true);
-    await page.reload();
-    for (const name of ["radar", "plan", "today"]) {
-      await tab(page, name);
-      assert.equal(await page.isVisible(`#view-${name}`), true);
-    }
+    await quickReload();
     await page.click("#todo-box summary");
     await page.fill("#todo-form [name=title]", "圏外で追加");
     await page.click("#todo-form [type=submit]");
     assert.match(await text(page, "#todos"), /圏外で追加/);
-    await page.goto(own.origin + PREFIX + "#radar");
+    await context.setOffline(false);
+
+    // 版を上げ、1ファイルの取得に失敗させる
+    const swSource = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
+    own.state.overrides["sw.js"] = swSource.replace(/const CACHE = "[^"]*"/, 'const CACHE = "deadline-widgets-next"');
+    own.state.overrides["js/app.js"] = fs.readFileSync(path.join(ROOT, "js/app.js"), "utf8") + '\ndocument.title = "v2";\n';
+    own.state.fail.add("js/logic.js");
+    const update = () => page.evaluate(async () => {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const done = new Promise((resolve) => reg.addEventListener("updatefound", () => {
+        const worker = reg.installing;
+        worker.addEventListener("statechange", () => { if (worker.state !== "installing") resolve(worker.state); });
+      }, { once: true }));
+      await reg.update();
+      return done;
+    });
+    assert.equal(await update(), "redundant");
+    own.state.hang = true;
+    await quickReload();
+    assert.equal(await page.title(), "締切ウィジェット");
+    own.state.hang = false;
+
+    own.state.fail.clear();
+    assert.equal(await update(), "installed");
     await page.reload();
-    await page.locator("#view-radar").waitFor();
+    await page.locator("#next h2").waitFor();
+    assert.equal(await page.title(), "締切ウィジェット", "開いたままでは切り替えない");
+    await page.close(); // アプリを閉じる
+    await new Promise((r) => setTimeout(r, 500));
+    own.state.hang = true; // 新版もキャッシュだけで動く
+    const next = await context.newPage();
+    await next.goto(own.origin + PREFIX + "#radar");
+    await next.locator("#view-radar").waitFor();
+    await next.waitForFunction(() => document.title === "v2");
+    await until(next, async () => !(await caches.keys()).some((k) => k !== "deadline-widgets-next" && k.startsWith("deadline-widgets-")));
+    const keys = await next.evaluate(() => caches.keys());
+    assert.ok(keys.includes("other-app-v1") && !keys.includes(first), keys.join());
+    assert.match(await next.locator("#view-today").textContent(), /圏外で追加/);
     await context.close();
   } finally {
     server = main;
+    await own.close();
   }
 });
 
@@ -554,6 +781,7 @@ it("36/37: サブパス配信でオフライン再読込でも3画面が使え�
     problems = [];
     try {
       await fn();
+      if (/^(36|50)/.test(name)) problems = problems.filter((p) => !/Failed to load resource|503|Service ?Worker|ServiceWorker/i.test(p));
       assert.deepEqual(problems, []); // 35: コンソールエラー・外部通信なし
       console.log(`ok   ${name}`);
     } catch (e) {

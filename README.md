@@ -8,11 +8,8 @@ iPhone向けの、タップで開く締切・予定管理ミニアプリです�
 
 ## 公開URL
 
-GitHub Pagesで公開すると、次の形のURLになります（`<GitHubユーザー名>` は置き換えてください）。
-
-    https://<GitHubユーザー名>.github.io/deadline-widgets/
-
-公開手順: GitHubの「Settings → Pages」で、ブランチ `main` のルート（`/`）を選びます。
+GitHubの「Settings → Pages」で、ブランチ `main` のルート（`/`）を選んで公開します。
+アプリのURLは、公開後の同じ「Settings → Pages」画面に表示されます。
 
 ## ホーム画面への追加
 
@@ -24,6 +21,10 @@ iPhoneでは、Safariとホーム画面のアプリはデータの保存領域�
 3. 「ホーム画面に追加」をタップ
 
 一度開いたあとは、圏外や機内モードでも使えます。
+
+## 更新
+
+アプリが更新された場合は、通信できる状態で開いたあと、アプリを閉じて開き直すと反映されます。データはそのまま残ります。
 
 ## バックアップ
 
@@ -46,7 +47,7 @@ iPhoneでは、Safariとホーム画面のアプリはデータの保存領域�
 
 ビルドも実行時の依存ライブラリもありません。
 
-    node --test tests/logic.test.js tests/store.test.js
+    node --test tests/logic.test.js tests/store.test.js tests/sw.test.js
     node tests/e2e.cjs   # Playwright が必要
 
-配信ファイルを変えても、オンラインで開けば最新が使われます（ネットワーク優先）。
+配信ファイルを変えたら、`sw.js` の `CACHE` も更新してください（忘れると `node --test` が失敗し、正しい値を表示します）。

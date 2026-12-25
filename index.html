@@ -26,6 +26,8 @@
   <h1 id="page-title">今日</h1>
 </header>
 
+<p id="boot" class="wrap">表示されない時は、通信できる状態でアプリを閉じて開き直してください。データは消えません。</p>
+
 <div id="msg" role="alert" hidden><span id="msg-text"></span><button type="button" id="msg-close" aria-label="閉じる">×</button></div>
 
 <div id="broken" class="wrap" hidden>
@@ -47,12 +49,7 @@
 <main id="main" class="wrap">
   <section id="view-today" class="view">
     <div id="next" class="card hero"></div>
-    <p id="allday" class="allday" hidden></p>
-    <h2>今日のノルマ</h2>
-    <div id="norma"></div>
-    <h2>やること</h2>
-    <div id="todos"></div>
-
+    <div id="allday" class="allday" hidden></div>
     <details class="card" id="event-box">
       <summary>＋ 予定を追加</summary>
       <form id="event-form" novalidate autocomplete="off">
@@ -74,6 +71,11 @@
         <div class="actions"><button type="submit" class="primary">追加</button><button type="button" data-action="cancel" hidden>キャンセル</button></div>
       </form>
     </details>
+
+    <h2>今日のノルマ</h2>
+    <div id="norma"></div>
+    <h2>やること</h2>
+    <div id="todos"></div>
 
     <details class="card" id="all-box">
       <summary>すべての予定・ToDo</summary>

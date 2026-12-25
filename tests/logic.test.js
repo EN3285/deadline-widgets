@@ -38,11 +38,31 @@ test("4: 同日の複数更新でtargetは不変、訂正にも対応", () => {
   assert.equal(L.plan(d, "2026-01-05").remaining, 15);
 });
 
-test("4b: doneを下げる訂正は基準値も下げる", () => {
-  let d = dl({ done: 50, base: { date: "2026-01-05", done: 50 } });
-  d = L.updateProgress(d, 5, "2026-01-05");
-  assert.deepEqual(d.base, { date: "2026-01-05", done: 5 });
-  assert.equal(L.plan(dl({ done: 5, base: { date: "2026-01-05", done: 50 } }), "2026-01-05").base, 5);
+const run = (d, today, ...values) => values.reduce((x, v) => L.updateProgress(x, v, today), d);
+
+test("4b: 打ち間違いを戻すと目標も戻る", () => {
+  const d = dl({ done: 40 });
+  assert.equal(L.plan(d, "2026-01-07").remaining, 20);
+  const typo = run(d, "2026-01-07", 4);
+  assert.equal(L.plan(typo, "2026-01-07").base, 4);
+  const back = run(typo, "2026-01-07", 40);
+  assert.equal(L.plan(back, "2026-01-07").remaining, 20);
+  assert.deepEqual(back.base, { date: "2026-01-07", done: 40 });
+});
+
+test("4c: −→＋で目標累計は変わらない", () => {
+  const d = dl({ total: 101, done: 40 });
+  const target = L.plan(d, "2026-01-07").target;
+  const x = run(d, "2026-01-07", 39, 40);
+  assert.equal(L.plan(x, "2026-01-07").target, target);
+});
+
+test("4d: 前日の誤りを当日訂正した後は、進めた分だけ残りが減る", () => {
+  const fixed = run(dl({ done: 80 }), "2026-01-07", 40);
+  assert.deepEqual(fixed.base, { date: "2026-01-07", done: 80, low: 40 });
+  const after = run(fixed, "2026-01-07", 45);
+  assert.equal(L.plan(after, "2026-01-07").remaining, L.plan(fixed, "2026-01-07").remaining - 5);
+  assert.equal(run(fixed, "2026-01-07", 30, 45).base.low, 30);
 });
 
 test("5: 切上げ", () => {
@@ -144,7 +164,7 @@ test("15: 今日のやることと完了切替", () => {
   const t = (id, date, done = false, doneOn = "") => ({ id, title: id, date, done, doneOn });
   const list = [t("past", "2026-01-02"), t("today", "2026-01-05"), t("future", "2026-01-06"),
     t("doneY", "2026-01-02", true, "2026-01-04"), t("doneT", "2026-01-01", true, "2026-01-05")];
-  assert.deepEqual(L.visibleTodos(list, "2026-01-05").map((x) => x.id), ["past", "today", "doneT"]);
+  assert.deepEqual(L.visibleTodos(list, "2026-01-05").map((x) => x.id), ["doneT", "past", "today"]);
   const d = L.toggleTodo(list[0], "2026-01-05");
   assert.deepEqual([d.done, d.doneOn], [true, "2026-01-05"]);
   const u = L.toggleTodo(d, "2026-01-05");
@@ -170,7 +190,7 @@ test("21: 入力検証", () => {
   for (const bad of [{ title: "   " }, { title: "\u3000" }, { title: "a".repeat(101) }, { date: "2026-02-30" }, { date: "1999-12-31" }, { date: "2100-01-01" }, { time: "24:00" }, { id: "" }]) {
     assert.ok(L.validateEvent(ev(bad)), JSON.stringify(bad));
   }
-  for (const bad of [{ start: "2026-01-10" }, { total: 0 }, { done: 101 }, { done: -1 }, { total: NaN }, { total: Infinity }, { done: NaN }, { total: 1.25 }, { done: 0.05 }, { total: 1000000.1 }, { total: "10" }, { unit: "a".repeat(11) }, { base: { date: "2026-02-30", done: 0 } }, { base: { date: "2026-01-05", done: 101 } }, { base: undefined }]) {
+  for (const bad of [{ start: "2026-01-10" }, { total: 0 }, { done: 101 }, { done: -1 }, { total: NaN }, { total: Infinity }, { done: NaN }, { total: 1.25 }, { done: 0.05 }, { total: 1000000.1 }, { total: "10" }, { unit: "a".repeat(11) }, { base: { date: "2026-02-30", done: 0 } }, { base: { date: "2026-01-05", done: 1000000.1 } }, { base: { date: "2026-01-05", done: 5, low: -1 } }, { base: { date: "2026-01-05", done: 5, low: null } }, { base: undefined }]) {
     assert.ok(L.validateDeadline(dl(bad)), JSON.stringify(bad));
   }
 });
@@ -191,5 +211,56 @@ test("21c: 数値入力は全角を受け、不正は拒否", () => {
   assert.equal(L.parseNumber(" 100 "), 100);
   for (const s of ["", "  ", "-1", "1.25", "abc", "1e3", "Infinity", "NaN", "1,000", "0x10", "."]) {
     assert.ok(Number.isNaN(L.parseNumber(s)), s);
+  }
+});
+
+test("21d: 全体量を後で減らしても基準値は有効", () => {
+  const d = dl({ total: 30, done: 20, base: { date: "2026-01-05", done: 80, low: 20 } });
+  assert.equal(L.validateDeadline(d), null);
+  const data = { ...L.emptyData(), deadlines: [d] };
+  assert.deepEqual(L.validateData(data).data, data);
+});
+
+test("15b: 完了してもやることの順は変わらない", () => {
+  const t = (id, date) => ({ id, title: id, date, done: false, doneOn: "" });
+  const list = [t("a", "2026-01-05"), t("b", "2026-01-05"), t("c", "2026-01-02")];
+  const before = L.visibleTodos(list, "2026-01-05").map((x) => x.id);
+  list[0] = L.toggleTodo(list[0], "2026-01-05");
+  assert.deepEqual(before, ["c", "a", "b"]);
+  assert.deepEqual(L.visibleTodos(list, "2026-01-05").map((x) => x.id), before);
+});
+
+test("47: 一覧の並び順", () => {
+  const events = [ev({ id: "p1", date: "2026-01-01" }), ev({ id: "f2", date: "2026-01-09" }), ev({ id: "p2", date: "2026-01-04" }),
+    ev({ id: "f1", date: "2026-01-05", time: "09:00" })];
+  assert.deepEqual(L.listEvents(events, "2026-01-05").map((e) => e.id), ["f1", "f2", "p2", "p1"]);
+  const t = (id, date, done) => ({ id, title: id, date, done, doneOn: "" });
+  const todos = [t("d1", "2026-01-01", true), t("o2", "2026-01-09", false), t("d2", "2026-01-04", true), t("o1", "2026-01-02", false)];
+  assert.deepEqual(L.listTodos(todos).map((x) => x.id), ["o1", "o2", "d2", "d1"]);
+});
+
+test("48: 営業日数は数え上げと一致し、長期でも速い", () => {
+  const count = (from, to) => {
+    let c = 0;
+    for (let n = L.toDay(from); n <= L.toDay(to); n++) if (L.isBusinessDay(L.fromDay(n))) c++;
+    return c;
+  };
+  let seed = 1;
+  const rand = (max) => (seed = (seed * 48271) % 2147483647) % max;
+  const first = L.toDay("2000-01-01"), span = L.toDay("2099-12-31") - first + 1;
+  const pairs = [["2000-01-01", "2099-12-31"], ["2000-01-01", "2000-01-01"], ["2099-12-31", "2099-12-31"], ["2026-01-02", "2026-01-01"]];
+  for (let i = 0; i < 200; i++) {
+    const a = first + rand(span);
+    pairs.push([L.fromDay(a), L.fromDay(Math.min(first + span - 1, a + rand(800)))]);
+  }
+  for (const [a, b] of pairs) assert.equal(L.businessDays(a, b), count(a, b), `${a} ${b}`);
+  const started = performance.now();
+  for (let i = 0; i < 20; i++) L.plan(dl({ start: "2000-01-01", due: "2099-12-31" }), "2050-06-15");
+  assert.ok(performance.now() - started < 200, `${performance.now() - started}ms`);
+});
+
+test("50: Object.hasOwnを使わない", () => {
+  for (const f of ["app.js", "logic.js", "store.js"]) {
+    assert.doesNotMatch(readFileSync(new URL(`../js/${f}`, import.meta.url), "utf8"), /Object\.hasOwn\b/, f);
   }
 });

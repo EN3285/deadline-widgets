@@ -2,7 +2,6 @@
 import { HOLIDAYS, HOLIDAY_FIRST, HOLIDAY_LAST } from "./holidays.js";
 
 const DAY_MS = 86400000;
-const holidaySet = new Set(HOLIDAYS);
 
 export const toDay = (s) => {
   const [y, m, d] = s.split("-").map(Number);
@@ -17,19 +16,30 @@ export function isValidDate(s) {
   return s >= "2000-01-01" && s <= "2099-12-31" && fromDay(toDay(s)) === s;
 }
 
-export function isBusinessDay(s) {
-  const w = weekday(s);
-  return w !== 0 && w !== 6 && !holidaySet.has(s);
+const holidayDays = new Set(HOLIDAYS.map(toDay));
+const isBusiness = (n) => {
+  const w = (n + 4) % 7;
+  return w !== 0 && w !== 6 && !holidayDays.has(n);
+};
+export const isBusinessDay = (s) => isBusiness(toDay(s));
+
+// 2000-01-01からの営業日の累積表(初回に1度だけ作る)
+const TABLE_FIRST = toDay("2000-01-01");
+const TABLE_DAYS = toDay("2099-12-31") - TABLE_FIRST + 1;
+let table;
+function cumulative() {
+  if (table) return table;
+  table = new Int32Array(TABLE_DAYS + 1); // table[i] = 最初のi日間の営業日数
+  for (let i = 0; i < TABLE_DAYS; i++) table[i + 1] = table[i] + (isBusiness(TABLE_FIRST + i) ? 1 : 0);
+  return table;
 }
 
-// [from, to] の営業日数(両端含む)
+// [from, to] の営業日数(両端含む。2000〜2099年の範囲で数える)
 export function businessDays(from, to) {
-  let count = 0;
-  for (let n = toDay(from), end = toDay(to); n <= end; n++) {
-    const w = (n + 4) % 7;
-    if (w !== 0 && w !== 6 && !holidaySet.has(fromDay(n))) count++;
-  }
-  return count;
+  const clamp = (i) => Math.min(TABLE_DAYS, Math.max(0, i));
+  const a = clamp(toDay(from) - TABLE_FIRST);
+  const b = clamp(toDay(to) - TABLE_FIRST + 1);
+  return b > a ? cumulative()[b] - cumulative()[a] : 0;
 }
 
 const tenths = (x) => Math.round(x * 10);
@@ -81,7 +91,9 @@ export function validateDeadline(d) {
   if (!oneDecimal(d.done) || d.done > d.total) return "完了量は0以上・全体量以下の数値(小数1桁まで)にしてください";
   if (typeof d.unit !== "string" || length(d.unit) > 10) return "単位は10文字以内にしてください";
   if (d.base !== null) {
-    if (!isObj(d.base) || !isValidDate(d.base.date) || !oneDecimal(d.base.done) || d.base.done > d.total) return "基準値が不正です";
+    // 全体量を後で減らせるよう、基準値は全体量を超えていてもよい
+    const amount = (x) => oneDecimal(x) && x <= 1000000;
+    if (!isObj(d.base) || !isValidDate(d.base.date) || !amount(d.base.done) || !(d.base.low === undefined || amount(d.base.low))) return "基準値が不正です";
   }
   return null;
 }
@@ -92,7 +104,8 @@ const SHAPES = {
   events: [validateEvent, ({ id, title, date, time }) => ({ id, title, date, time })],
   todos: [validateTodo, ({ id, title, date, done, doneOn }) => ({ id, title, date, done, doneOn })],
   deadlines: [validateDeadline, ({ id, title, due, start, total, done, unit, base }) =>
-    ({ id, title, due, start, total, done, unit, base: base === null ? null : { date: base.date, done: base.done } })],
+    ({ id, title, due, start, total, done, unit,
+      base: base === null ? null : { date: base.date, done: base.done, ...(base.low === undefined ? {} : { low: base.low }) } })],
 };
 
 export function validateData(obj) {
@@ -145,19 +158,37 @@ export function nextEvent(events, now) {
   };
 }
 
+// 一覧: 今日以降は昇順、その後に過去を降順
+export function listEvents(events, today) {
+  const key = (e) => `${e.date} ${e.time}`;
+  const asc = [...events].sort((a, b) => key(a).localeCompare(key(b)));
+  return [...asc.filter((e) => e.date >= today), ...asc.filter((e) => e.date < today).reverse()];
+}
+
 // ---- ToDo ----
+// 完了しても動かさない(日付順、同じ日は登録順)
 export const visibleTodos = (todos, today) => todos
   .filter((t) => (t.done ? t.doneOn === today : t.date <= today))
-  .sort((a, b) => Number(a.done) - Number(b.done) || a.date.localeCompare(b.date));
+  .sort((a, b) => a.date.localeCompare(b.date));
+
+// 一覧: 未完了を昇順、その後に完了を降順
+export const listTodos = (todos) => [...todos].sort((a, b) =>
+  Number(a.done) - Number(b.done) || (a.done ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date)));
 
 export const toggleTodo = (t, today) => (t.done ? { ...t, done: false, doneOn: "" } : { ...t, done: true, doneOn: today });
 
 // ---- 締切 ----
-const baseOf = (d, today) => Math.min(d.base && d.base.date === today ? d.base.done : d.done, d.done);
+// base.done は当日最初の値。done がそれを下回る間だけ low(その間の最小値)を持つ
+function baseOf(d, today) {
+  if (!d.base || d.base.date !== today) return d.done;
+  return d.done >= d.base.done ? d.base.done : Math.min(d.base.low ?? d.done, d.done);
+}
 
 export function updateProgress(d, newDone, today) {
-  const base = d.base && d.base.date === today ? d.base.done : d.done;
-  return { ...d, done: newDone, base: { date: today, done: Math.min(base, newDone) } };
+  const prev = d.base && d.base.date === today ? d.base : { date: today, done: d.done };
+  const base = { date: today, done: prev.done };
+  if (newDone < prev.done) base.low = Math.min(prev.low ?? newDone, newDone);
+  return { ...d, done: newDone, base };
 }
 
 export const stepDone = (d, delta) => Math.min(d.total, Math.max(0, round1(d.done + delta)));

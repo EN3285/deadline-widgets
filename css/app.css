@@ -17,7 +17,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
-  padding-bottom: calc(80px + env(safe-area-inset-bottom));
+  padding-bottom: calc(80px + var(--msg-space, 0px) + env(safe-area-inset-bottom));
   overflow-wrap: anywhere;
 }
 header, .wrap {
@@ -40,10 +40,14 @@ p { margin: 6px 0; }
 .big { font-size: 44px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .figure { font-size: 18px; font-weight: 700; margin: 4px 0; }
 .hero .figure { font-size: 24px; }
-.hero .big { font-size: 68px; color: var(--accent); }
+.hero .big { font-size: min(68px, 16vw); color: var(--accent); }
 .hero .title { font-size: 20px; font-weight: 700; }
 .hero h2 { margin: 0; color: var(--sub); font-size: 14px; }
-.allday { font-weight: 600; padding: 0 4px; }
+.allday { padding: 0 4px; margin-bottom: 10px; }
+.group { display: inline-block; max-width: 100%; }
+#plan .figure { min-height: 56px; } /* 文言が変わってもボタンの位置を動かさない */
+#boot { visibility: hidden; animation: boot 0s 3s forwards; color: var(--text); font-weight: 600; }
+@keyframes boot { to { visibility: visible; } }
 .head { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .badge { flex: none; border: 2px solid currentColor; border-radius: 999px; padding: 0 10px; font-size: 14px; font-weight: 800; }
 .red { --tone: var(--red); }
@@ -95,7 +99,7 @@ details[open] > summary::after { content: "▴"; }
 .stepper button { padding: 8px; min-height: 48px; font-size: 18px; }
 
 #msg {
-  position: fixed; z-index: 10; left: 12px; right: 12px; top: calc(8px + env(safe-area-inset-top));
+  position: fixed; z-index: 10; left: 12px; right: 12px; bottom: calc(70px + env(safe-area-inset-bottom));
   display: flex; align-items: center; gap: 8px; max-width: 616px; margin: 0 auto; padding: 8px 8px 8px 16px;
   border-radius: 14px; background: var(--card); border: 2px solid var(--accent); box-shadow: 0 6px 20px rgb(0 0 0 / .25); font-weight: 600;
 }
