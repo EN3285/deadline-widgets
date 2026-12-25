@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>締切ウィジェット</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="締切">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#f2f3f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0e14" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<header>
+  <p id="today-label"></p>
+  <h1 id="page-title">今日</h1>
+</header>
+
+<div id="msg" role="alert" hidden><span id="msg-text"></span><button type="button" id="msg-close" aria-label="閉じる">×</button></div>
+
+<div id="broken" class="wrap" hidden>
+  <section class="card">
+    <h2>保存データを読み込めません</h2>
+    <p id="broken-error" class="err"></p>
+    <p>データは書き換えていません。下の内容をコピーして保管してから、バックアップで復元してください。</p>
+    <label for="broken-raw">保存されている生データ</label>
+    <textarea id="broken-raw" rows="6" readonly></textarea>
+    <button type="button" data-action="copy-raw">生データをコピー</button>
+  </section>
+  <section class="card">
+    <label for="broken-restore">バックアップを貼り付け</label>
+    <textarea id="broken-restore" rows="6" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+    <button type="button" class="primary" data-action="restore" data-source="broken-restore">バックアップから復元</button>
+  </section>
+</div>
+
+<main id="main" class="wrap">
+  <section id="view-today" class="view">
+    <div id="next" class="card hero"></div>
+    <p id="allday" class="allday" hidden></p>
+    <h2>今日のノルマ</h2>
+    <div id="norma"></div>
+    <h2>やること</h2>
+    <div id="todos"></div>
+
+    <details class="card" id="event-box">
+      <summary>＋ 予定を追加</summary>
+      <form id="event-form" novalidate autocomplete="off">
+        <label>タイトル<input name="title" type="text"></label>
+        <label>日付<input name="date" type="date" min="2000-01-01" max="2099-12-31"></label>
+        <label class="check"><input name="allday" type="checkbox">終日</label>
+        <label>時刻<input name="time" type="time"></label>
+        <p class="err" role="alert"></p>
+        <div class="actions"><button type="submit" class="primary">追加</button><button type="button" data-action="cancel" hidden>キャンセル</button></div>
+      </form>
+    </details>
+
+    <details class="card" id="todo-box">
+      <summary>＋ ToDoを追加</summary>
+      <form id="todo-form" novalidate autocomplete="off">
+        <label>タイトル<input name="title" type="text"></label>
+        <label>日付<input name="date" type="date" min="2000-01-01" max="2099-12-31"></label>
+        <p class="err" role="alert"></p>
+        <div class="actions"><button type="submit" class="primary">追加</button><button type="button" data-action="cancel" hidden>キャンセル</button></div>
+      </form>
+    </details>
+
+    <details class="card" id="all-box">
+      <summary>すべての予定・ToDo</summary>
+      <div id="all"></div>
+    </details>
+
+    <details class="card" id="backup-box">
+      <summary>バックアップ・復元</summary>
+      <p>データはこの端末の中だけに保存されます。定期的にメモアプリなどへ保存してください。</p>
+      <button type="button" data-action="export">書き出してコピー</button>
+      <label for="export-text">書き出し内容</label>
+      <textarea id="export-text" rows="4" readonly></textarea>
+      <label for="import-text">復元するバックアップを貼り付け</label>
+      <textarea id="import-text" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+      <button type="button" data-action="restore" data-source="import-text">復元する</button>
+    </details>
+  </section>
+
+  <section id="view-radar" class="view" hidden>
+    <div id="radar"></div>
+    <details class="card" id="deadline-box">
+      <summary>＋ 締切を追加</summary>
+      <form id="deadline-form" novalidate autocomplete="off">
+        <label>タイトル<input name="title" type="text"></label>
+        <label>期限<input name="due" type="date" min="2000-01-01" max="2099-12-31"></label>
+        <label>開始日<input name="start" type="date" min="2000-01-01" max="2099-12-31"></label>
+        <div class="pair">
+          <label>全体量<input name="total" type="text" inputmode="decimal"></label>
+          <label>完了量<input name="done" type="text" inputmode="decimal"></label>
+        </div>
+        <label>単位（例: ページ、件）<input name="unit" type="text"></label>
+        <p class="err" role="alert"></p>
+        <div class="actions"><button type="submit" class="primary">追加</button><button type="button" data-action="cancel" hidden>キャンセル</button></div>
+      </form>
+    </details>
+  </section>
+
+  <section id="view-plan" class="view" hidden>
+    <div id="plan"></div>
+    <p class="note">営業日は土日と日本の祝日を除いた日です。会社独自の休み（年末年始・有休など）は考慮していません。</p>
+  </section>
+</main>
+
+<nav id="tabs">
+  <a href="#today" data-tab="today"><span aria-hidden="true">◉</span>今日</a>
+  <a href="#radar" data-tab="radar"><span aria-hidden="true">◎</span>レーダー</a>
+  <a href="#plan" data-tab="plan"><span aria-hidden="true">▤</span>逆算</a>
+</nav>
+</body>
+</html>
