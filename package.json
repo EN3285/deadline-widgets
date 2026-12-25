@@ -1,0 +1,9 @@
+{
+  "name": "deadline-widgets",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/logic.test.js tests/store.test.js",
+    "e2e": "node tests/e2e.cjs"
+  }
+}
