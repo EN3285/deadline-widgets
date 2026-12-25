@@ -78,6 +78,8 @@ label.check { display: flex; align-items: center; gap: 8px; min-height: 44px; fo
 input[type="checkbox"] { width: 44px; height: 44px; margin: 0; accent-color: var(--accent); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; color: var(--accent); cursor: pointer; }
+summary::after { content: "▾"; margin-left: auto; padding-left: 8px; }
+details[open] > summary::after { content: "▴"; }
 
 .todo { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; color: var(--text); margin-bottom: 8px; padding: 10px 14px; font-weight: 600; }
 .todo .mark { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--accent); display: grid; place-items: center; }
