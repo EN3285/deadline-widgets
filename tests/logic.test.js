@@ -57,12 +57,27 @@ test("4c: −→＋で目標累計は変わらない", () => {
   assert.equal(L.plan(x, "2026-01-07").target, target);
 });
 
-test("4d: 前日の誤りを当日訂正した後は、進めた分だけ残りが減る", () => {
+test("4d: 下方訂正しても当日最初の値は残し、計算は現在値との小さい方", () => {
   const fixed = run(dl({ done: 80 }), "2026-01-07", 40);
-  assert.deepEqual(fixed.base, { date: "2026-01-07", done: 80, low: 40 });
-  const after = run(fixed, "2026-01-07", 45);
-  assert.equal(L.plan(after, "2026-01-07").remaining, L.plan(fixed, "2026-01-07").remaining - 5);
-  assert.equal(run(fixed, "2026-01-07", 30, 45).base.low, 30);
+  assert.deepEqual(fixed.base, { date: "2026-01-07", done: 80 });
+  assert.equal(L.plan(fixed, "2026-01-07").base, 40);
+});
+
+test("4e: 違う値に直しても未達なのに達成にならない", () => {
+  const x = run(dl({ done: 40 }), "2026-01-07", 4, 39);
+  const p = L.plan(x, "2026-01-07");
+  assert.deepEqual([p.base, p.target, p.remaining], [39, 60, 21]);
+});
+
+test("4f: 保存データにlowがあっても読めて、無視して捨てる", () => {
+  for (const low of [4, -1, null, "x"]) {
+    const d = dl({ done: 39, base: { date: "2026-01-07", done: 40, low } });
+    const r = L.validateData({ ...L.emptyData(), deadlines: [d] });
+    assert.equal(r.ok, true, String(low));
+    assert.deepEqual(r.data.deadlines[0].base, { date: "2026-01-07", done: 40 });
+    assert.equal(L.plan(d, "2026-01-07").remaining, 21);
+    assert.deepEqual(L.updateProgress(d, 41, "2026-01-07").base, { date: "2026-01-07", done: 40 });
+  }
 });
 
 test("5: 切上げ", () => {
@@ -190,7 +205,7 @@ test("21: 入力検証", () => {
   for (const bad of [{ title: "   " }, { title: "\u3000" }, { title: "a".repeat(101) }, { date: "2026-02-30" }, { date: "1999-12-31" }, { date: "2100-01-01" }, { time: "24:00" }, { id: "" }]) {
     assert.ok(L.validateEvent(ev(bad)), JSON.stringify(bad));
   }
-  for (const bad of [{ start: "2026-01-10" }, { total: 0 }, { done: 101 }, { done: -1 }, { total: NaN }, { total: Infinity }, { done: NaN }, { total: 1.25 }, { done: 0.05 }, { total: 1000000.1 }, { total: "10" }, { unit: "a".repeat(11) }, { base: { date: "2026-02-30", done: 0 } }, { base: { date: "2026-01-05", done: 1000000.1 } }, { base: { date: "2026-01-05", done: 5, low: -1 } }, { base: { date: "2026-01-05", done: 5, low: null } }, { base: undefined }]) {
+  for (const bad of [{ start: "2026-01-10" }, { total: 0 }, { done: 101 }, { done: -1 }, { total: NaN }, { total: Infinity }, { done: NaN }, { total: 1.25 }, { done: 0.05 }, { total: 1000000.1 }, { total: "10" }, { unit: "a".repeat(11) }, { base: { date: "2026-02-30", done: 0 } }, { base: { date: "2026-01-05", done: 1000000.1 } }, { base: undefined }]) {
     assert.ok(L.validateDeadline(dl(bad)), JSON.stringify(bad));
   }
 });
@@ -215,7 +230,7 @@ test("21c: 数値入力は全角を受け、不正は拒否", () => {
 });
 
 test("21d: 全体量を後で減らしても基準値は有効", () => {
-  const d = dl({ total: 30, done: 20, base: { date: "2026-01-05", done: 80, low: 20 } });
+  const d = dl({ total: 30, done: 20, base: { date: "2026-01-05", done: 80 } });
   assert.equal(L.validateDeadline(d), null);
   const data = { ...L.emptyData(), deadlines: [d] };
   assert.deepEqual(L.validateData(data).data, data);

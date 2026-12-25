@@ -1,6 +1,7 @@
 // Playwright e2e。受入基準の[E]番号をテスト名に付ける。
 const { chromium } = require("playwright");
 const http = require("node:http");
+const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
@@ -505,7 +506,7 @@ it("34/38/39: 配布ファイルの確認", async () => {
   assert.match(read("css/app.css"), /safe-area-inset-top/);
   assert.match(read("css/app.css"), /safe-area-inset-bottom/);
   const sw = read("sw.js");
-  const listed = [...sw.match(/const FILES = \[([\s\S]*?)\]/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).filter((f) => f !== "./");
+  const listed = [...sw.matchAll(/"([^"]+)": "[0-9a-f]{64}"/g)].map((m) => m[1]);
   const actual = ["index.html", "manifest.webmanifest", ...["css", "js", "icons"].flatMap((d) => fs.readdirSync(path.join(ROOT, d)).map((f) => `${d}/${f}`))];
   assert.deepEqual([...listed].sort(), actual.sort());
   assert.ok(fs.existsSync(path.join(ROOT, ".nojekyll")));
@@ -731,8 +732,11 @@ it("36/37: サブパス配信。オフライン・無応答でも即表示、更
 
     // 版を上げ、1ファイルの取得に失敗させる
     const swSource = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
-    own.state.overrides["sw.js"] = swSource.replace(/const CACHE = "[^"]*"/, 'const CACHE = "deadline-widgets-next"');
-    own.state.overrides["js/app.js"] = fs.readFileSync(path.join(ROOT, "js/app.js"), "utf8") + '\ndocument.title = "v2";\n';
+    const oldApp = fs.readFileSync(path.join(ROOT, "js/app.js"), "utf8");
+    const newApp = oldApp + '\ndocument.title = "v2";\n';
+    own.state.overrides["sw.js"] = swSource.replace(/const CACHE = "[^"]*"/, 'const CACHE = "deadline-widgets-next"')
+      .replace(/("js\/app\.js": ")[0-9a-f]{64}/, `$1${createHash("sha256").update(newApp).digest("hex")}`);
+    own.state.overrides["js/app.js"] = newApp;
     own.state.fail.add("js/logic.js");
     const update = () => page.evaluate(async () => {
       const reg = await navigator.serviceWorker.getRegistration();
@@ -750,6 +754,14 @@ it("36/37: サブパス配信。オフライン・無応答でも即表示、更
     own.state.hang = false;
 
     own.state.fail.clear();
+    // CDNに古いファイルが残っている状態(内容ハッシュが不一致)
+    own.state.overrides["js/app.js"] = oldApp;
+    assert.equal(await update(), "redundant");
+    await page.reload();
+    await page.locator("#next h2").waitFor();
+    assert.equal(await page.title(), "締切ウィジェット");
+    // 改行がCRLFに変換されて配信されても、同じ内容とみなす
+    own.state.overrides["js/app.js"] = newApp.replace(/\n/g, "\r\n");
     assert.equal(await update(), "installed");
     await page.reload();
     await page.locator("#next h2").waitFor();

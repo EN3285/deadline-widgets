@@ -93,7 +93,7 @@ export function validateDeadline(d) {
   if (d.base !== null) {
     // 全体量を後で減らせるよう、基準値は全体量を超えていてもよい
     const amount = (x) => oneDecimal(x) && x <= 1000000;
-    if (!isObj(d.base) || !isValidDate(d.base.date) || !amount(d.base.done) || !(d.base.low === undefined || amount(d.base.low))) return "基準値が不正です";
+    if (!isObj(d.base) || !isValidDate(d.base.date) || !amount(d.base.done)) return "基準値が不正です";
   }
   return null;
 }
@@ -104,8 +104,7 @@ const SHAPES = {
   events: [validateEvent, ({ id, title, date, time }) => ({ id, title, date, time })],
   todos: [validateTodo, ({ id, title, date, done, doneOn }) => ({ id, title, date, done, doneOn })],
   deadlines: [validateDeadline, ({ id, title, due, start, total, done, unit, base }) =>
-    ({ id, title, due, start, total, done, unit,
-      base: base === null ? null : { date: base.date, done: base.done, ...(base.low === undefined ? {} : { low: base.low }) } })],
+    ({ id, title, due, start, total, done, unit, base: base === null ? null : { date: base.date, done: base.done } })],
 };
 
 export function validateData(obj) {
@@ -178,17 +177,13 @@ export const listTodos = (todos) => [...todos].sort((a, b) =>
 export const toggleTodo = (t, today) => (t.done ? { ...t, done: false, doneOn: "" } : { ...t, done: true, doneOn: today });
 
 // ---- 締切 ----
-// base.done は当日最初の値。done がそれを下回る間だけ low(その間の最小値)を持つ
-function baseOf(d, today) {
-  if (!d.base || d.base.date !== today) return d.done;
-  return d.done >= d.base.done ? d.base.done : Math.min(d.base.low ?? d.done, d.done);
-}
+// base.done は当日最初の値で、当日の更新では書き換えない。計算では現在値との小さい方を使う
+// (下方訂正の後に進めると目標が多めに出るが、未達を達成と表示しない側に倒す)
+const baseOf = (d, today) => (d.base && d.base.date === today ? Math.min(d.base.done, d.done) : d.done);
 
 export function updateProgress(d, newDone, today) {
-  const prev = d.base && d.base.date === today ? d.base : { date: today, done: d.done };
-  const base = { date: today, done: prev.done };
-  if (newDone < prev.done) base.low = Math.min(prev.low ?? newDone, newDone);
-  return { ...d, done: newDone, base };
+  const done = d.base && d.base.date === today ? d.base.done : d.done;
+  return { ...d, done: newDone, base: { date: today, done } };
 }
 
 export const stepDone = (d, delta) => Math.min(d.total, Math.max(0, round1(d.done + delta)));

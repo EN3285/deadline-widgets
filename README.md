@@ -50,4 +50,4 @@ iPhoneでは、Safariとホーム画面のアプリはデータの保存領域�
     node --test tests/logic.test.js tests/store.test.js tests/sw.test.js
     node tests/e2e.cjs   # Playwright が必要
 
-配信ファイルを変えたら、`sw.js` の `CACHE` も更新してください（忘れると `node --test` が失敗し、正しい値を表示します）。
+配信ファイルを変えたら、`node tests/stamp.js` を実行して `sw.js` を更新してください（忘れると `node --test` が失敗します）。

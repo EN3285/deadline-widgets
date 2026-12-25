@@ -1,27 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { files, stamp } from "./stamp.js";
 
-const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url));
-const sw = read("sw.js").toString();
-const files = [...sw.match(/const FILES = \[([\s\S]*?)\]/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).filter((f) => f !== "./");
+const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+const HINT = "`node tests/stamp.js` を実行してください";
 
-test("38: 全配信ファイルが一覧にある", () => {
-  const actual = ["index.html", "manifest.webmanifest",
-    ...["css", "js", "icons"].flatMap((d) => readdirSync(new URL(`../${d}/`, import.meta.url)).map((f) => `${d}/${f}`))];
-  assert.deepEqual([...files].sort(), actual.sort());
+test("38: ハッシュ一覧が全配信ファイルを含む", () => {
+  const listed = [...sw.matchAll(/"([^"]+)": "[0-9a-f]{64}"/g)].map((m) => m[1]);
+  assert.deepEqual(listed, files(), HINT);
 });
 
-test("38: CACHE名が配信ファイル内容のハッシュと一致する", () => {
-  const hash = createHash("sha256");
-  for (const f of files) hash.update(`${f}\0`).update(read(f)).update("\0");
-  const want = `deadline-widgets-${hash.digest("hex").slice(0, 12)}`;
-  const got = sw.match(/const CACHE = "([^"]*)"/)?.[1];
-  assert.equal(got, want, `sw.js の CACHE を "${want}" に更新してください`);
+test("38: ハッシュ一覧とCACHE名が配信ファイルの内容と一致する", () => {
+  assert.equal(sw, stamp(sw), HINT);
 });
 
 test("38: skipWaitingせず、取得時にキャッシュを書き換えない", () => {
-  assert.doesNotMatch(sw, /skipWaiting|\.put\(/);
+  assert.doesNotMatch(sw, /skipWaiting/);
+  assert.doesNotMatch(sw.slice(sw.indexOf('addEventListener("fetch"')), /\.put\(|\.add(All)?\(/);
   assert.match(sw, /cache: "reload"/);
 });
